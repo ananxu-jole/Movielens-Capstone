@@ -1,0 +1,213 @@
+---
+title: "MovieLens-Capstone"
+author: "Anyi Xu"
+date: "2026-03-02"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+# Introduction
+This report builds a movie rating prediction algorithm using the MovieLens 10M dataset from edX and evaluates performance using RMSE.
+# Data Preparation
+```{r}
+#Paste the official edX setup code here (unchanged)
+##########################################################
+# Create edx and final_holdout_test sets 
+##########################################################
+
+# Note: this process could take a couple of minutes
+
+if(!require(tidyverse)) install.packages("tidyverse", repos = "http://cran.us.r-project.org")
+if(!require(caret)) install.packages("caret", repos = "http://cran.us.r-project.org")
+
+library(tidyverse)
+library(caret)
+
+# MovieLens 10M dataset:
+# https://grouplens.org/datasets/movielens/10m/
+# http://files.grouplens.org/datasets/movielens/ml-10m.zip
+
+options(timeout = 120)
+
+dl <- "ml-10M100K.zip"
+if(!file.exists(dl))
+  download.file("https://files.grouplens.org/datasets/movielens/ml-10m.zip", dl)
+
+ratings_file <- "ml-10M100K/ratings.dat"
+if(!file.exists(ratings_file))
+  unzip(dl, ratings_file)
+
+movies_file <- "ml-10M100K/movies.dat"
+if(!file.exists(movies_file))
+  unzip(dl, movies_file)
+
+ratings <- as.data.frame(str_split(read_lines(ratings_file), fixed("::"), simplify = TRUE),
+                         stringsAsFactors = FALSE)
+colnames(ratings) <- c("userId", "movieId", "rating", "timestamp")
+ratings <- ratings %>%
+  mutate(userId = as.integer(userId),
+         movieId = as.integer(movieId),
+         rating = as.numeric(rating),
+         timestamp = as.integer(timestamp))
+
+movies <- as.data.frame(str_split(read_lines(movies_file), fixed("::"), simplify = TRUE),
+                        stringsAsFactors = FALSE)
+colnames(movies) <- c("movieId", "title", "genres")
+movies <- movies %>%
+  mutate(movieId = as.integer(movieId))
+
+movielens <- left_join(ratings, movies, by = "movieId")
+
+# Final hold-out test set will be 10% of MovieLens data
+set.seed(1, sample.kind="Rounding") # if using R 3.6 or later
+# set.seed(1) # if using R 3.5 or earlier
+test_index <- createDataPartition(y = movielens$rating, times = 1, p = 0.1, list = FALSE)
+edx <- movielens[-test_index,]
+temp <- movielens[test_index,]
+
+# Make sure userId and movieId in final hold-out test set are also in edx set
+final_holdout_test <- temp %>% 
+  semi_join(edx, by = "movieId") %>%
+  semi_join(edx, by = "userId")
+
+# Add rows removed from final hold-out test set back into edx set
+removed <- anti_join(temp, final_holdout_test)
+edx <- rbind(edx, removed)
+
+rm(dl, ratings, movies, test_index, temp, movielens, removed)
+```
+########################################################################################################################
+# Model 1: Naive Baseline
+# Overview: As an initial benchmark, I construct a naive model that assumes no knowledge about user behavior or movie characteristics. In this case, the optimal constant prediction is simply the overall mean rating observed in the training data. Although simplistic, this baseline provides an essential performance reference for evaluating subsequent models.
+########################################################################################################################
+```{r}
+# Compute global mean rating
+mu <- mean(edx$rating)
+# Compute RMSE on training set (edx)
+Model_1_rmse <- RMSE(edx$rating, mu)
+Model_1_rmse
+```
+########################################################################################################################
+# Model 2: Movie Effect Model
+# Overview: To improve upon the baseline, this model introduces movie-level bias terms that capture systematic differences in average ratings across films. By estimating the average deviation of each movie from the global mean, the model adjusts predictions to reflect inherent variations in perceived movie quality. This reduces structured error associated with assuming all movies share the same expected rating.
+########################################################################################################################
+```{r}
+# Step 1: Compute movie bias (movie effect)
+# For each movie, movie_bias is the average difference between its ratings and the global mean (mu).
+movie_effect <- edx %>% 
+  group_by(movieId) %>% 
+  summarise(movie_bias = mean(rating - mu), .groups = "drop")
+# Step 2: Add movie_bias to each rating record and generate predictions
+# Prediction = global mean + movie bias
+Model_2_mutated <- edx %>% 
+  left_join(movie_effect, by = "movieId") %>% 
+  mutate(pred_rating = mu + movie_bias)
+# Step 3: Compute RMSE on training set (edx)
+# Compare predicted ratings vs actual ratings
+Model_2_rmse <- RMSE(Model_2_mutated$pred_rating, Model_2_mutated$rating)
+Model_2_rmse
+```
+# Conclusion: RMSE decreased from 1.0603 (Model 1) to 0.9423 (Model 2) ↓
+
+########################################################################################################################
+# Model 3: User Effect Model
+# Overview: This model improves on the movie effect model by adding a user-level adjustment. Some users tend to give higher ratings overall, while others are more critical. After accounting for the global average rating and each movie’s average rating difference, I estimate how each user typically rates compared to others. The final prediction combines all three components (global mean + movie effect + user effect), which helps reduce error further by capturing differences in user rating behavior.
+########################################################################################################################
+```{r}
+# Step 1: Add movie_bias to edx
+# I need movie_bias in the dataset so I can compute user_bias based on the remaining residual.
+edx_addMovieEffect <- edx %>% 
+  left_join(movie_effect, by = "movieId")
+# Step 2: Compute user bias (user effect)
+# For each user, user_bias is the average residual after removing global mean and movie bias:
+# residual = rating - mu - movie_bias
+user_effect <- edx_addMovieEffect %>% 
+  group_by(userId) %>% 
+  summarise(user_bias = mean(rating - mu - movie_bias), .groups = "drop")
+# Step 3: Add user_bias to each rating record and generate predictions
+# Prediction = global mean + movie bias + user bias
+Model_3_mutated <- edx_addMovieEffect %>% 
+  left_join(user_effect, by = "userId") %>% 
+  mutate(pred_rating = mu + movie_bias + user_bias)
+# Step 4: Compute RMSE on training set (edx)
+Model_3_rmse <- RMSE(Model_3_mutated$pred_rating, Model_3_mutated$rating)
+Model_3_rmse
+```
+# Conclusion: RMSE decreased from 0.9423 (Model 2) to 0.8567 (Model 3) ↓
+
+########################################################################################################################
+# Model 4: Regularized Movie + User Effect Model
+# #Overview: This model extends Model 3 by applying regularization to both movie and user bias terms. Regularization shrinks extreme bias estimates toward zero, especially for movies or users with fewer ratings. This helps prevent overfitting and improves model stability. I use the best lambda value selected from the tuning process and compute RMSE on the training set.
+########################################################################################################################
+```{r}
+# Step 1: Use the best lambda obtained from the tuning process
+# This lambda controls how much shrinkage is applied to movie and user biases.
+l <- best_lambda
+# Step 2: Compute regularized movie bias
+# Instead of using a simple average, I divide the residual sum by (n + lambda).
+# This shrinks movie bias estimates, especially for movies with fewer ratings.
+movie_effect_reg <- edx %>% 
+    group_by(movieId) %>% 
+    summarise(movie_bias = sum(rating - mu) / (n() + l), .groups = "drop")
+# Step 3: Add regularized movie bias to the dataset
+# This prepares the data so I can calculate user bias using the adjusted residuals.
+edx_addMovieEffect_reg <- edx %>% 
+    left_join(movie_effect_reg, by = "movieId")
+# Step 4: Compute regularized user bias
+# I shrink user bias estimates in the same way as shrinking movie bias earlier, dividing by (n + lambda).
+# This prevents users with very few ratings from having extreme bias values.
+user_effect_reg <- edx_addMovieEffect_reg %>%
+     group_by(userId) %>%
+    summarise(user_bias = sum(rating - mu - movie_bias) / (n() + l), .groups = "drop")
+# Step 5: Generate final predictions using global mean + regularized biases
+Model_4_mutated <- edx_addMovieEffect_reg %>%
+  left_join(user_effect_reg, by = "userId") %>%
+  mutate(pred_rating = mu + movie_bias + user_bias)
+# Step 6: Compute RMSE on the training set (edx)
+Model_4_rmse <- RMSE(Model_4_mutated$pred_rating, Model_4_mutated$rating)
+Model_4_rmse
+```
+# Conclusion: Model 4 produced a slightly lower RMSE than Model 3 on the training set. The improvement is very small, but it suggests that mild shrinkage helps reduce extreme bias estimates for users/movies with few ratings.
+
+########################################################################################################################
+# Results: 
+```{r}
+# Step 1: Create a data frame that stores the RMSE value for each model
+# This allows me to compare model performance side-by-side.
+rmse_results <- data.frame(
+  Model = c("Model 1", "Model 2", "Model 3", "Model 4"),
+  RMSE = c(Model_1_rmse,
+           Model_2_rmse,
+           Model_3_rmse,
+           Model_4_rmse)
+)
+# Print the table so it appears in the report
+rmse_results
+# Step 2: Load ggplot2 for visualization
+library(ggplot2)
+# Create a bar chart to visually compare RMSE across models
+ggplot(rmse_results, aes(x = Model, y = RMSE)) + 
+  geom_col(fill = "steelblue") + 
+  geom_text(aes(label = round(RMSE, 6)), vjust = -0.5) + 
+  theme_minimal() +
+  ggtitle("RMSE Comparision Across Models")
+# Step 3: Create a data frame storing lambda values and their corresponding RMSE
+lambda_results <- data.frame(Lambda = lambdas, RMSE = rmse_lambdas)
+# Plot how RMSE changes as lambda changes
+ggplot(lambda_results, aes(x = Lambda, y = RMSE)) +
+  geom_line(color = "pink") + 
+  geom_point() +
+  geom_vline(xintercept = best_lambda, linetype = "dashed") +
+  theme_minimal() +
+  ggtitle("Regularization Strength (Lambda) v.s. RMSE")
+# Step 4: Plot the distribution of user bias estimates
+ggplot(user_effect, aes(x = user_bias)) +
+  geom_histogram(bins = 50, fill = "darkgreen") +
+  geom_vline(xintercept = 0, linetype = "dashed") +
+  theme_minimal() +
+  labs(title = "Distribution of User Bias", x = "User Bias", y = "Number of Users")
+```
+
+
