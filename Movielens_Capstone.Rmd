@@ -2,17 +2,28 @@
 title: "MovieLens-Capstone"
 author: "Anyi Xu"
 date: "2026-03-02"
-output: pdf_document
+output:
+  pdf_document:
+    latex_engine: xelatex
+header-includes:
+  - \usepackage[margin=1in]{geometry}
+  - \usepackage{fvextra}
+  - \DefineVerbatimEnvironment{Highlighting}{Verbatim}{breaklines,breakanywhere,commandchars=\\\{\}}
 ---
 
 ```{r setup, include=FALSE}
-knitr::opts_chunk$set(echo = TRUE)
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
 ```
-# Introduction
-This report builds a movie rating prediction algorithm using the MovieLens 10M dataset from edX and evaluates performance using RMSE.
-# Data Preparation
+# Section 1: Introduction and Data Preparation
+
+## Introduction
+This project develops a movie rating prediction system using the MovieLens 10M dataset provided in the HarvardX Data Science Capstone project. The dataset contains approximately 10 million user ratings of movies, along with user identifiers, movie identifiers, timestamps, and genre information.
+The goal of this project is to build a recommendation model that can accurately predict how a user would rate a movie. Model performance is evaluated using the Root Mean Squared Error (RMSE), which measures the difference between predicted ratings and observed ratings.
+To achieve this goal, a sequence of progressively more complex models is constructed. The analysis begins with a simple global-average baseline model and gradually incorporates additional effects including movie bias, user bias, regularization, genre effects, time effects, and user–genre interaction effects. Each model is evaluated using RMSE to determine whether the additional complexity improves predictive performance.
+
+## Data Preparation
+The MovieLens 10M dataset is downloaded and processed to construct the training dataset (`edx`) and the final holdout test dataset (`final_holdout_test`). The holdout set is strictly reserved for the final evaluation to ensure an unbiased estimate of model performance.
 ```{r}
-#Paste the official edX setup code here (unchanged)
 ##########################################################
 # Create edx and final_holdout_test sets 
 ##########################################################
@@ -78,21 +89,22 @@ edx <- rbind(edx, removed)
 
 rm(dl, ratings, movies, test_index, temp, movielens, removed)
 ```
-########################################################################################################################
-# Model 1: Naive Baseline
+
+# Section 2: Methods, Models and Analysis
+
+## Model 1: Naive Baseline
 # Overview: As an initial benchmark, I construct a naive model that assumes no knowledge about user behavior or movie characteristics. In this case, the optimal constant prediction is simply the overall mean rating observed in the training data. Although simplistic, this baseline provides an essential performance reference for evaluating subsequent models.
-########################################################################################################################
 ```{r}
 # Compute global mean rating
 mu <- mean(edx$rating)
 # Compute RMSE on training set (edx)
-Model_1_rmse <- RMSE(edx$rating, mu)
+Model_1_rmse <- RMSE(mu, edx$rating)
 Model_1_rmse
 ```
-########################################################################################################################
-# Model 2: Movie Effect Model
-# Overview: To improve upon the baseline, this model introduces movie-level bias terms that capture systematic differences in average ratings across films. By estimating the average deviation of each movie from the global mean, the model adjusts predictions to reflect inherent variations in perceived movie quality. This reduces structured error associated with assuming all movies share the same expected rating.
-########################################################################################################################
+
+## Model 2: Movie Effect Model
+# Overview
+To improve upon the baseline, this model introduces movie-level bias terms that capture systematic differences in average ratings across films. By estimating the average deviation of each movie from the global mean, the model adjusts predictions to reflect inherent variations in perceived movie quality. This reduces structured error associated with assuming all movies share the same expected rating.
 ```{r}
 # Step 1: Compute movie bias (movie effect)
 # For each movie, movie_bias is the average difference between its ratings and the global mean (mu).
@@ -109,12 +121,11 @@ Model_2_mutated <- edx %>%
 Model_2_rmse <- RMSE(Model_2_mutated$pred_rating, Model_2_mutated$rating)
 Model_2_rmse
 ```
-# Conclusion: RMSE decreased from 1.0603 (Model 1) to 0.9423 (Model 2) ↓
+Conclusion: RMSE decreased from 1.0603 (Model 1) to 0.9423 (Model 2) ↓
 
-########################################################################################################################
-# Model 3: User Effect Model
-# Overview: This model improves on the movie effect model by adding a user-level adjustment. Some users tend to give higher ratings overall, while others are more critical. After accounting for the global average rating and each movie’s average rating difference, I estimate how each user typically rates compared to others. The final prediction combines all three components (global mean + movie effect + user effect), which helps reduce error further by capturing differences in user rating behavior.
-########################################################################################################################
+## Model 3: User Effect Model
+# Overview
+This model improves on the movie effect model by adding a user-level adjustment. Some users tend to give higher ratings overall, while others are more critical. After accounting for the global average rating and each movie’s average rating difference, I estimate how each user typically rates compared to others. The final prediction combines all three components (global mean + movie effect + user effect), which helps reduce error further by capturing differences in user rating behavior.
 ```{r}
 # Step 1: Add movie_bias to edx
 # I need movie_bias in the dataset so I can compute user_bias based on the remaining residual.
@@ -135,13 +146,30 @@ Model_3_mutated <- edx_addMovieEffect %>%
 Model_3_rmse <- RMSE(Model_3_mutated$pred_rating, Model_3_mutated$rating)
 Model_3_rmse
 ```
-# Conclusion: RMSE decreased from 0.9423 (Model 2) to 0.8567 (Model 3) ↓
+Conclusion: RMSE decreased from 0.9423 (Model 2) to 0.8567 (Model 3) ↓
 
-########################################################################################################################
-# Model 4: Regularized Movie + User Effect Model
-# #Overview: This model extends Model 3 by applying regularization to both movie and user bias terms. Regularization shrinks extreme bias estimates toward zero, especially for movies or users with fewer ratings. This helps prevent overfitting and improves model stability. I use the best lambda value selected from the tuning process and compute RMSE on the training set.
-########################################################################################################################
+## Model 4: Regularized Movie + User Effect Model
+# Overview
+This model extends Model 3 by applying regularization to both movie and user bias terms. Regularization shrinks extreme bias estimates toward zero, especially for movies or users with fewer ratings. This helps prevent overfitting and improves model stability. I use the best lambda value selected from the tuning process and compute RMSE on the training set.
 ```{r}
+# Step 0:Lambda tuning on edx (training set only)
+lambdas <- seq(0, 10, 0.25)
+rmse_lambdas <- sapply(lambdas, function(l){
+  movie_bias <- edx %>%
+    group_by(movieId) %>%
+    summarise(b_i = sum(rating - mu)/(n() + l), .groups = "drop")
+user_bias <- edx %>%
+  left_join(movie_bias, by = "movieId") %>%
+  group_by(userId) %>%
+  summarise(b_u = sum(rating - mu - b_i)/(n() + l), .groups = "drop")
+  predicted <- edx %>%
+    left_join(movie_bias, by = "movieId") %>%
+    left_join(user_bias, by = "userId") %>%
+    mutate(pred = mu + b_i + b_u) %>%
+    pull(pred)
+  RMSE(predicted, edx$rating)})
+best_lambda <- lambdas[which.min(rmse_lambdas)]
+best_lambda
 # Step 1: Use the best lambda obtained from the tuning process
 # This lambda controls how much shrinkage is applied to movie and user biases.
 l <- best_lambda
@@ -169,20 +197,168 @@ Model_4_mutated <- edx_addMovieEffect_reg %>%
 Model_4_rmse <- RMSE(Model_4_mutated$pred_rating, Model_4_mutated$rating)
 Model_4_rmse
 ```
-# Conclusion: Model 4 produced a slightly lower RMSE than Model 3 on the training set. The improvement is very small, but it suggests that mild shrinkage helps reduce extreme bias estimates for users/movies with few ratings.
+Conclusion: RMSE decreased from 0.856704 (Model 3) to 0.856695 (Model 4) ↓ The improvement is very small, but it suggests that mild shrinkage helps reduce extreme bias estimates for users/movies with few ratings.
 
-########################################################################################################################
-# Results: 
+## Model 5: Regularized Movie + User + Genre Effect Model
+# Overview
+This model extends the regularized movie + user model by adding a genre-level effect. Some genres tend to receive higher or lower ratings systematically. The genre bias is estimated from residuals after removing the global mean, movie bias, and user bias, and is regularized to prevent overfitting.
+```{r}
+# Step 1: Expand genres (one genre per row)
+edx_genres <- edx %>% separate_rows(genres, sep = "\\|")
+# Step 2: Compute regularized genre bias (genre effect)
+# For each genre, genre_bias is the regularized average of: residual = rating - mu - movie_bias - user_bias
+genre_effect_reg <- edx_genres %>%
+  left_join(movie_effect_reg, by = "movieId") %>%
+  left_join(user_effect_reg, by = "userId") %>%
+  group_by(genres) %>%
+  summarise(genre_bias = sum(rating - mu - movie_bias - user_bias) / (n() + l), .groups = "drop")
+# Step 3: Convert genre bias into a movie-level genre component
+# A movie can have multiple genres, so use the average genre bias per movie.
+movie_genre_comp <- edx %>%
+  distinct(movieId, genres) %>%
+  separate_rows(genres, sep = "\\|") %>%
+  left_join(genre_effect_reg, by = "genres") %>%
+  group_by(movieId) %>%
+  summarise(genre_comp = mean(genre_bias, na.rm = TRUE), .groups = "drop")
+# Step 4: Add genre_comp to edx and generate predictions
+# Prediction: pred = mu + movie_bias + user_bias + genre_comp
+Model_5_mutated <- edx %>%
+  left_join(movie_effect_reg, by = "movieId") %>%
+  left_join(user_effect_reg, by = "userId") %>%
+  left_join(movie_genre_comp, by = "movieId") %>%
+  mutate(genre_comp = ifelse(is.na(genre_comp), 0, genre_comp),
+         pred_rating = mu + movie_bias + user_bias + genre_comp)
+# Step 5: Compute RMSE on training set (edx)
+Model_5_rmse <- RMSE(Model_5_mutated$pred_rating, Model_5_mutated$rating)
+Model_5_rmse
+```
+Conclusion: RMSE decreased from 0.8567 (Model 4) to 0.8566 (Model 5) ↓, because Model 5 adds a genre effect to capture systematic rating patterns by genre.
+
+## Model 6: Regularized Movie + User + Genre + Time Effect Model
+# Overview
+This model extends Model 5 by adding a time effect (year-month) to capture rating drift over time. I estimate a regularized time bias from residuals remaining after removing the global mean, movie bias, user bias, and genre component. Regularization shrinks extreme estimates and helps improve generalization.
+```{r}
+# Step 1: Create time_bin (year-month) from timestamp
+edx_time <- edx %>%
+  mutate(rating_date = as.Date(as.POSIXct(timestamp, origin = "1970-01-01")),
+         time_bin = format(rating_date, "%Y-%m"))
+# Step 2: Attach Model 5 components and compute residual: residual = rating - mu - movie_bias - user_bias - genre_comp
+rating_time_comp <- edx_time %>%
+  left_join(movie_effect_reg, by = "movieId") %>%
+  left_join(user_effect_reg, by = "userId") %>%
+  left_join(movie_genre_comp, by = "movieId") %>%
+  mutate(movie_bias = ifelse(is.na(movie_bias), 0, movie_bias),
+         user_bias = ifelse(is.na(user_bias), 0, user_bias),
+         genre_comp = ifelse(is.na(genre_comp), 0, genre_comp),
+         residual = rating - mu - movie_bias - user_bias - genre_comp)
+# Step 3: Compute regularized time bias (time effect) = sum(residual) / (n + lambda)
+time_effect_reg <- rating_time_comp %>%
+  group_by(time_bin) %>%
+  summarise(time_bias = sum(residual) / (n() + l), .groups = "drop")
+# Step 4: Add time_bias and generate predictions
+# Prediction: pred = mu + movie_bias + user_bias + genre_comp + time_bias
+Model_6_mutated <- rating_time_comp %>%
+  left_join(time_effect_reg, by = "time_bin") %>%
+  mutate(time_bias = ifelse(is.na(time_bias), 0, time_bias),
+         pred_rating = mu + movie_bias + user_bias + genre_comp + time_bias)
+# Step 5: Compute RMSE on training set (edx)
+Model_6_rmse <- RMSE(Model_6_mutated$pred_rating, Model_6_mutated$rating)
+Model_6_rmse
+```
+Conclusion: RMSE decreased from 0.85658 (Model 5) to 0.85655 (Model 6) ↓, because Model 6 adds a time effect (year-month) to capture rating drift over time.
+
+## Model 7: Regularized Movie + User + User-Genre Interaction Model
+# Overview
+This model extends the regularized movie + user effect model by adding a user-genre interaction effect. Some users systematically rate certain genres higher or lower than others. By estimating a regularized bias term for each (user, genre) pair from the residuals after removing the global mean, movie bias, and user bias, the model captures personalized genre preferences and may improve prediction accuracy.
+```{r}
+# Step 0: Use the best lambda selected from tuning
+l <- best_lambda
+# Step 1: Expand ratings by genre (attach genres and separate into one genre per row)
+edx_user_genres <- edx %>%
+  select(userId, movieId, rating, genres) %>%
+  separate_rows(genres, sep = "\\|")
+# Step 2: Attach regularized movie/user biases and compute residual: residual = rating - mu - movie_bias - user_bias
+edx_user_genres_resid <- edx_user_genres %>%
+  left_join(movie_effect_reg, by = "movieId") %>%
+  left_join(user_effect_reg, by = "userId") %>%
+  mutate(movie_bias = ifelse(is.na(movie_bias), 0, movie_bias),
+         user_bias  = ifelse(is.na(user_bias), 0, user_bias),
+         residual = rating - mu - movie_bias - user_bias)
+# Step 3: Compute regularized user-genre bias (user x genre effect): user_genre_bias = sum(residual) / (n + lambda)
+user_genre_effect_reg <- edx_user_genres_resid %>%
+  group_by(userId, genres) %>%
+  summarise(user_genre_bias = sum(residual) / (n() + l), .groups = "drop")
+# Step 4: Convert user-genre bias into a user-movie genre component
+# A movie can have multiple genres, so use the average user_genre_bias across its genres.
+user_movie_genre_comp <- edx %>%
+  select(userId, movieId, genres) %>%
+  distinct() %>%
+  separate_rows(genres, sep = "\\|") %>%
+  left_join(user_genre_effect_reg, by = c("userId", "genres")) %>%
+  group_by(userId, movieId) %>%
+  summarise(user_genre_comp = mean(user_genre_bias, na.rm = TRUE), .groups = "drop")
+# Step 5: Add user_genre_comp to edx and generate predictions
+# Prediction: pred = mu + movie_bias + user_bias + user_genre_comp
+Model_7_mutated <- edx %>%
+  left_join(movie_effect_reg, by = "movieId") %>%
+  left_join(user_effect_reg, by = "userId") %>%
+  left_join(user_movie_genre_comp, by = c("userId", "movieId")) %>%
+  mutate(user_genre_comp = ifelse(is.na(user_genre_comp), 0, user_genre_comp),
+         pred_rating = mu + movie_bias + user_bias + user_genre_comp)
+# Step 6: Compute RMSE on training set (edx)
+Model_7_rmse <- RMSE(Model_7_mutated$pred_rating, Model_7_mutated$rating)
+Model_7_rmse
+```
+Conclusion: RMSE decreased significantly from 0.85655 (Model 6) to 0.81219 (Model 7) ↓, because Model 7 introduces a user–genre interaction effect that captures personalized genre preferences. The large improvement on the training set may also indicate some overfitting.
+
+# Section 3: Results
+
+## Final Evaluation on Holdout Test Set
+# Overview
+After building and tuning multiple models using the training dataset (edx), I evaluate the final selected model (Model 7) on the separate final_holdout_test dataset. This holdout set was not used during training or tuning, so it provides an unbiased estimate of how well the model performs on new, unseen data. The RMSE calculated on this dataset represents the final predictive performance of the project.
+```{r}
+holdout_user_movie_genre_comp <- final_holdout_test %>%
+  select(userId, movieId, genres) %>%
+  distinct() %>%
+  separate_rows(genres, sep = "\\|") %>%
+  left_join(user_genre_effect_reg, by = c("userId", "genres")) %>%
+  group_by(userId, movieId) %>%
+  summarise(user_genre_comp = mean(user_genre_bias, na.rm = TRUE), .groups = "drop")
+Holdout_Test_rmse <- final_holdout_test %>%
+  left_join(movie_effect_reg, by = "movieId") %>%
+  left_join(user_effect_reg, by = "userId") %>%
+  left_join(holdout_user_movie_genre_comp, by = c("userId", "movieId")) %>%
+  mutate(movie_bias = ifelse(is.na(movie_bias), 0, movie_bias),
+         user_bias = ifelse(is.na(user_bias), 0, user_bias),
+         user_genre_comp = ifelse(is.na(user_genre_comp), 0, user_genre_comp),
+         pred = mu + movie_bias + user_bias + user_genre_comp) %>%
+  summarise(rmse = RMSE(rating, pred)) %>%
+  pull(rmse)
+Holdout_Test_rmse
+```
+Conclusion (Holdout Evaluation): The final model was evaluated on the holdout test dataset to estimate its performance on previously unseen data. The resulting RMSE of 0.8487271 is higher than the training RMSE of 0.8121927, which is expected because the model is being tested on new observations that were not used during training or model tuning.
+Despite this increase, the relatively small difference between the training and holdout RMSE suggests that the model generalizes reasonably well to new data. This indicates that the regularization and incremental modeling strategy successfully reduced overfitting while capturing meaningful patterns in user behavior and movie characteristics. 
+
+Overall, the results demonstrate that incorporating movie effects, user effects, and user–genre interaction effects significantly improves predictive performance compared with simpler baseline models. The final model provides a substantial reduction in prediction error relative to the naive baseline and offers a practical approach for movie rating prediction using the MovieLens dataset.
+
+# Section 4: Visualization
+
+# Overview
+To better understand model behavior and rating patterns in the dataset, several visualizations are created. These plots provide insight into how model performance improves across different modeling stages and help illustrate key patterns in user behavior and movie characteristics.
+
+The RMSE comparison plot shows how prediction accuracy improves as additional model components are incorporated. The regularization plot illustrates how different values of the tuning parameter λ affect prediction error and helps identify the optimal level of shrinkage. The distribution of user bias highlights systematic differences in how users rate movies, indicating that some users consistently rate higher or lower than average. Finally, the genre rating visualization demonstrates that average ratings vary across movie genres, supporting the inclusion of genre-related effects in the modeling process.
 ```{r}
 # Step 1: Create a data frame that stores the RMSE value for each model
 # This allows me to compare model performance side-by-side.
 rmse_results <- data.frame(
-  Model = c("Model 1", "Model 2", "Model 3", "Model 4"),
+  Model = c("Model 1", "Model 2", "Model 3", "Model 4", "Model 5", "Model 6", "Model 7"),
   RMSE = c(Model_1_rmse,
            Model_2_rmse,
            Model_3_rmse,
-           Model_4_rmse)
-)
+           Model_4_rmse,
+           Model_5_rmse,
+           Model_6_rmse,
+           Model_7_rmse))
 # Print the table so it appears in the report
 rmse_results
 # Step 2: Load ggplot2 for visualization
@@ -190,9 +366,9 @@ library(ggplot2)
 # Create a bar chart to visually compare RMSE across models
 ggplot(rmse_results, aes(x = Model, y = RMSE)) + 
   geom_col(fill = "steelblue") + 
-  geom_text(aes(label = round(RMSE, 6)), vjust = -0.5) + 
+  geom_text(aes(label = round(RMSE, 6)), vjust = -0.8) + 
   theme_minimal() +
-  ggtitle("RMSE Comparision Across Models")
+  ggtitle("RMSE Comparison Across Models")
 # Step 3: Create a data frame storing lambda values and their corresponding RMSE
 lambda_results <- data.frame(Lambda = lambdas, RMSE = rmse_lambdas)
 # Plot how RMSE changes as lambda changes
@@ -201,13 +377,36 @@ ggplot(lambda_results, aes(x = Lambda, y = RMSE)) +
   geom_point() +
   geom_vline(xintercept = best_lambda, linetype = "dashed") +
   theme_minimal() +
-  ggtitle("Regularization Strength (Lambda) v.s. RMSE")
+  ggtitle("Regularization Strength (Lambda) vs RMSE")
 # Step 4: Plot the distribution of user bias estimates
-ggplot(user_effect, aes(x = user_bias)) +
+ggplot(user_effect_reg, aes(x = user_bias)) +
   geom_histogram(bins = 50, fill = "darkgreen") +
   geom_vline(xintercept = 0, linetype = "dashed") +
   theme_minimal() +
   labs(title = "Distribution of User Bias", x = "User Bias", y = "Number of Users")
+# Step 5: Visualize how average ratings vary across genres
+# This supports the user–genre interaction introduced in Model 7
+genre_avg <- edx %>%
+  select(userId, rating, genres) %>%
+  separate_rows(genres, sep = "\\|") %>%
+  group_by(genres) %>%
+  summarise(avg_rating = mean(rating), n = n()) %>%
+  arrange(desc(avg_rating))
+ggplot(genre_avg, aes(x = reorder(genres, avg_rating), y = avg_rating)) +
+  geom_col(fill = "purple") +
+  coord_flip() +
+  theme_minimal() +
+  labs (title = "Average Rating by Genre", x = "Genre", y = "Average Rating")
 ```
 
+# Section 5: Final Conclusion
+
+# Overview
+This project developed a movie rating prediction model using the MovieLens 10M dataset. Starting from a simple global-average baseline model, progressively more complex models were constructed by incorporating movie effects, user effects, regularization, genre effects, time effects, and user–genre interaction effects. Each additional component helped capture different sources of variation in user ratings and gradually improved predictive performance.
+
+The final model achieved a training RMSE of approximately 0.812 and a holdout test RMSE of approximately 0.849. The higher RMSE on the holdout dataset is expected because the model is evaluated on previously unseen data. Although the difference between training and test performance suggests that the model generalizes reasonably well, the large improvement observed in Model 7 indicates that some degree of overfitting may have occurred when introducing the user–genre interaction effect.
+
+Several limitations remain in the current approach. The model relies primarily on additive bias terms and does not fully capture more complex relationships between users and movies. Additionally, the MovieLens dataset reflects historical rating behavior, which may not perfectly represent future user preferences. The current model also treats each rating independently and does not incorporate additional contextual information such as viewing history or temporal dynamics beyond simple time grouping.
+
+Future work could explore more advanced recommendation techniques such as matrix factorization, collaborative filtering methods, or neural-network-based recommender systems. These approaches are designed to learn latent relationships between users and movies and may further improve predictive accuracy.
 
